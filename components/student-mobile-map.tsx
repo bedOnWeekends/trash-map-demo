@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useInstalledBins } from "./motion/data";
+import { useStudentLocation } from "./use-student-location";
 import CampusMap, {
   MapControls,
   type MobileCamera,
@@ -54,6 +55,16 @@ import { useStationSearch } from "./use-station-search";
 import { MapIntentReceiver } from "./map-intent";
 import { StationSheet, type Snap } from "./station-sheet";
 const frequent: Waste[] = ["liquid", "plastic", "general"];
+function visibleMapArea(el: HTMLElement) {
+  const space = el.querySelector(".map-tool-space")?.getBoundingClientRect();
+  if (!space) return null;
+  const tools = el.querySelector<HTMLElement>(".map-actions");
+  const bottom =
+    tools && getComputedStyle(tools).visibility === "visible"
+      ? tools.getBoundingClientRect().top
+      : space.bottom;
+  return new DOMRect(space.x, space.y, space.width, bottom - space.y);
+}
 export function MobileMap({
   booth,
   active,
@@ -174,7 +185,17 @@ export function MobileMap({
     point: Point;
     request: number;
   } | null>(null);
+  const location = useStudentLocation(
+    active && (!step || step === 1),
+    (point) => {
+      const visible = layer.current && visibleMapArea(layer.current);
+      if (visible && visible.height > 0)
+        camera.current?.reveal(point, visible, true);
+    },
+    notify,
+  );
   function cancelReveal() {
+    location.cancelMove();
     revealRequest.current++;
   }
   function reveal(point: Point) {
@@ -197,21 +218,8 @@ export function MobileMap({
         await Promise.allSettled(el.getAnimations().map((a) => a.finished));
         if (cancelled || request !== revealRequest.current || !el.isConnected)
           return;
-        const space = el
-          .querySelector(".map-tool-space")
-          ?.getBoundingClientRect();
-        if (!space) return;
-        const tools = el.querySelector<HTMLElement>(".map-actions");
-        const bottom =
-          tools && getComputedStyle(tools).visibility === "visible"
-            ? tools.getBoundingClientRect().top
-            : space.bottom;
-        const visible = new DOMRect(
-          space.x,
-          space.y,
-          space.width,
-          bottom - space.y,
-        );
+        const visible = visibleMapArea(el);
+        if (!visible) return;
         if (
           previous &&
           previous.x === visible.x &&
@@ -310,6 +318,7 @@ export function MobileMap({
         <h1 className="visually-hidden">분리수거 지도</h1>
         <div className="mobile-map-stage" inert={!!step && step > 1}>
           <CampusMap
+            location={location}
             pins={pins}
             selected={draft?.point ? "candidate" : current?.id}
             onSelect={choose}
@@ -458,6 +467,7 @@ export function MobileMap({
                 )}
                 {(step === undefined || step === 1) && (
                   <MapControls
+                    location={location}
                     changeZoom={(v) => camera.current?.zoom(v)}
                     reset={() => camera.current?.reset()}
                   />

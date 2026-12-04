@@ -17,15 +17,20 @@ import {
   Plus,
   Minus,
   LocateFixed,
+  Scan,
+  LoaderCircle,
   Layers,
   Compass,
   TriangleAlert,
 } from "lucide-react";
 import { groupMarkers, markerHitSize } from "@/lib/marker-groups";
-import { zones, type Point, type Zone } from "@/lib/model";
+import { zoneAt, zones, type Point, type Zone } from "@/lib/model";
 import buildings from "@/lib/footprints.json";
 import landscapeData from "@/lib/landscape.json";
 import { loadKakao } from "@/lib/kakao";
+import { PressButton } from "./ui/press-button";
+import { KakaoLocation } from "./location-marker";
+import { accuracyLabel, type StudentLocation } from "./use-student-location";
 import { ConfirmDialog } from "./ui/dialog";
 import { ItemIcon, type PinKind } from "./common";
 import { duration, scale as motionScale } from "@/lib/motion";
@@ -257,14 +262,16 @@ function PinControl({
   );
 }
 export type MobileCamera = {
-  reveal: (point: Point, visible: DOMRect) => void;
+  reveal: (point: Point, visible: DOMRect, centerLocation?: boolean) => void;
   zoom: (direction: number) => void;
   reset: () => void;
 };
 export function MapControls({
   changeZoom,
   reset,
+  location,
 }: {
+  location?: StudentLocation;
   changeZoom: (direction: number) => void;
   reset: () => void;
 }) {
@@ -276,9 +283,29 @@ export function MapControls({
       <button aria-label="지도 축소" onClick={() => changeZoom(-1)}>
         <Minus />
       </button>
-      <button aria-label="지도 범위 맞추기" onClick={reset}>
-        <LocateFixed />
+      <button
+        aria-label="지도 범위 맞추기"
+        title="지도 범위 맞추기"
+        onClick={reset}
+      >
+        {location ? <Scan /> : <LocateFixed />}
       </button>
+      {location && (
+        <PressButton
+          type="button"
+          className="locate-control"
+          data-status={location.status}
+          aria-label="현재 위치로 이동"
+          aria-busy={location.status === "loading"}
+          aria-disabled={location.status === "loading"}
+          title={
+            location.fix ? accuracyLabel(location.fix) : "현재 위치로 이동"
+          }
+          onClick={location.locate}
+        >
+          {location.status === "loading" ? <LoaderCircle /> : <LocateFixed />}
+        </PressButton>
+      )}
     </div>
   );
 }
@@ -294,10 +321,12 @@ export default function CampusMap({
   picking = false,
   mobile = false,
   cameraRef,
+  location,
   groupContent,
   active = true,
 }: {
   active?: boolean;
+  location?: StudentLocation;
   groupContent?: (ids: string[], close: () => void) => ReactNode;
   pins: Pin[];
   selected?: string;
@@ -561,7 +590,16 @@ export default function CampusMap({
     }
     tween.current = requestAnimationFrame(frame);
   }
+  function interruptCamera() {
+    stopPan();
+    pendingReveal.current = null;
+    if (map && movingNative.current) {
+      movingNative.current = false;
+      map.setCenter(map.getCenter());
+    }
+  }
   const reset = () => {
+    interruptCamera();
     if (mobile) {
       if (map && home.current) {
         if (map.getLevel() !== home.current.level)
@@ -582,7 +620,7 @@ export default function CampusMap({
     }
   };
   const changeZoom = (v: number) => {
-    stopPan();
+    interruptCamera();
     if (map) map.setLevel(Math.max(1, Math.min(8, map.getLevel() - v)));
     else zoom((old) => Math.max(0.65, Math.min(4, old * 1.32 ** v)));
   };
@@ -636,9 +674,15 @@ export default function CampusMap({
   const openMembers = members.get(openGroup);
   if (openGroup && (!openMembers || !active)) showGroup("");
   const movingNative = useRef(false);
-  const pendingReveal = useRef<{ point: Point; visible: DOMRect } | null>(null);
-  function reveal(point: Point, visible: DOMRect) {
-    if (!map && !failure) pendingReveal.current = { point, visible };
+  const pendingReveal = useRef<{
+    point: Point;
+    visible: DOMRect;
+    centerLocation: boolean;
+  } | null>(null);
+  function reveal(point: Point, visible: DOMRect, centerLocation = false) {
+    if (!map && !failure)
+      pendingReveal.current = { point, visible, centerLocation };
+    if (centerLocation && !map && !zoneAt(point)) return;
 
     if (!surface.current) return;
     const r = surface.current.getBoundingClientRect();
@@ -674,6 +718,7 @@ export default function CampusMap({
         );
       });
     if (
+      !centerLocation &&
       !covered &&
       screen.x > x + 24 &&
       screen.x < x + visible.width - 24 &&
@@ -699,10 +744,12 @@ export default function CampusMap({
     pendingReveal.current = null;
     if (
       pending &&
+      (!pending.centerLocation ||
+        (active && !document.hidden && location?.fix)) &&
       surface.current?.checkVisibility({ visibilityProperty: true }) &&
       !surface.current.closest("[inert]")
     )
-      reveal(pending.point, pending.visible);
+      reveal(pending.point, pending.visible, pending.centerLocation);
   });
   useEffect(() => {
     if (map) {
@@ -740,6 +787,8 @@ export default function CampusMap({
     };
   }, [map]);
   useImperativeHandle(cameraRef, () => ({ zoom: changeZoom, reset, reveal }));
+  const schematicFix =
+    !map && location?.fix && zoneAt(location.fix) ? location.fix : null;
   const pinButton = (pin: Pin) => (
     <PinControl
       p={pin}
@@ -757,6 +806,9 @@ export default function CampusMap({
   return (
     <div
       className={"map-surface" + (picking ? " picking" : "")}
+      onPointerDownCapture={location?.cancelMove}
+      onWheelCapture={location?.cancelMove}
+      onKeyDownCapture={location?.cancelMove}
       data-grouping={groupContent ? true : undefined}
       style={{ "--marker-hit": markerHitSize + "px" } as CSSProperties}
       ref={surface}
@@ -931,7 +983,28 @@ export default function CampusMap({
             {shapes.map((d, i) => (
               <path key={i} className="building" d={d + "Z"} />
             ))}
+            {schematicFix && (
+              <ellipse
+                className="location-range"
+                cx={xy(schematicFix.lng, schematicFix.lat)[0]}
+                cy={xy(schematicFix.lng, schematicFix.lat)[1]}
+                rx={
+                  (schematicFix.accuracy * 95500) /
+                  (111320 * Math.cos((schematicFix.lat * Math.PI) / 180))
+                }
+                ry={(schematicFix.accuracy * 120000) / 111132}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
           </svg>
+          {schematicFix && (
+            <span
+              className="location-dot schematic-location"
+              role="img"
+              aria-label={accuracyLabel(schematicFix)}
+              style={position(schematicFix)}
+            />
+          )}
           {(zone ? [zone] : zones).map((z, i) => (
             <span
               className="map-label"
@@ -978,6 +1051,7 @@ export default function CampusMap({
           </AnimatePresence>
         </div>
       )}
+      {map && location?.fix && <KakaoLocation map={map} fix={location.fix} />}
       {map && (
         <AnimatePresence>
           {visiblePins.map((p) => (
@@ -1034,7 +1108,13 @@ export default function CampusMap({
       <div className="north" title="북쪽">
         <Compass size={19} />N
       </div>
-      {!mobile && <MapControls changeZoom={changeZoom} reset={reset} />}
+      {!mobile && (
+        <MapControls
+          changeZoom={changeZoom}
+          reset={reset}
+          location={location}
+        />
+      )}
       {!map && (
         <div className="map-credit">
           <a
