@@ -1172,3 +1172,18 @@
   margin-inline: auto;
   max-width: 100%;
 }
+
+.map-actions .map-controls, .map-actions .map-controls button {
+  flex: none;
+}
+@container map-tools (max-width: 327px) {
+  .proposal-fab .fab-label { display: none; }
+  .proposal-fab .fab-short { display: inline; }
+}
+@container map-tools (max-width: 228px) {
+  .map-actions { flex-direction: column; align-items: flex-start; gap: var(--space-2xs); }
+  .map-actions .map-controls { margin-left: 0; }
+}
+@container map-tools (max-width: 228px) and (max-height: 96px) {
+  .map-actions:has(.proposal-fab) { visibility: hidden; }
+}

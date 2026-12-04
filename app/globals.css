@@ -1541,3 +1541,49 @@ textarea {
     font-size: 1rem;
   }
 }
+
+.location-dot {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--color-accent-ink);
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 1px 4px var(--pinshadow);
+  pointer-events: none;
+}
+.kakao div:has(> .location-dot) {
+  pointer-events: none;
+}
+.schematic-location {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.location-range {
+  fill: var(--color-accent);
+  fill-opacity: 0.13;
+  stroke: var(--color-accent);
+  stroke-opacity: 0.38;
+  pointer-events: none;
+}
+.map-controls .locate-control {
+  --press-padding: 0;
+  --press-rule: transparent;
+}
+.locate-control .press-face {
+  border-radius: 0;
+}
+.locate-control[data-status="ready"], .locate-control[data-status="loading"] {
+  color: var(--color-accent);
+}
+.locate-control[data-status="error"] {
+  color: var(--warn);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .locate-control[aria-busy="true"] svg {
+    animation: locate-spin 1s linear infinite;
+  }
+}
+@keyframes locate-spin {
+  to { transform: rotate(360deg); }
+}

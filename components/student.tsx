@@ -11,6 +11,7 @@ import {
   Navigation,
 } from "lucide-react";
 import { useInstalledBins } from "./motion/data";
+import { useStudentLocation } from "./use-student-location";
 import CampusMap, { type Pin, type MobileCamera } from "./campus-map";
 import {
   Shell,
@@ -133,11 +134,12 @@ function StudentScreen({ booth }: { booth: Booth }) {
     prefer(null);
     if (requesting) pause(true);
   };
-  function reveal(p: Point) {
+  const location = useStudentLocation(true, (p) => reveal(p, true), notify);
+  function reveal(p: Point, centerLocation = false) {
     const rect = column.current
       ?.querySelector(".map-surface")
       ?.getBoundingClientRect();
-    if (rect) camera.current?.reveal(p, rect);
+    if (rect) camera.current?.reveal(p, rect, centerLocation);
   }
   function alternative(bin: Bin, item: Waste) {
     if (filter && filter !== item) setFilter(null);
@@ -473,6 +475,7 @@ function StudentScreen({ booth }: { booth: Booth }) {
           </section>
           <section ref={column} className="map-column">
             <CampusMap
+              location={location}
               pins={pins}
               selected={current?.id}
               onSelect={choose}
